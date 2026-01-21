@@ -1,0 +1,97 @@
+/* assets/css/main.css */
+
+/* Base */
+:root{
+  --brand:#0d55fd;
+  --soft:#f6f8fb;
+  --border:#e9ecef;
+}
+
+html,body{height:100%;}
+body{background:var(--soft);}
+
+/* Layout */
+.app-shell{
+  min-height:100vh;
+  display:flex;
+}
+
+.sidebar{
+  width:260px;
+  background:#111827;
+  color:#fff;
+  position:sticky;
+  top:0;
+  height:100vh;
+  overflow:auto;
+}
+
+.sidebar .brand{
+  padding:16px 18px;
+  font-weight:700;
+  border-bottom:1px solid rgba(255,255,255,.08);
+}
+
+.sidebar a{
+  display:flex;
+  gap:10px;
+  align-items:center;
+  padding:10px 16px;
+  color:rgba(255,255,255,.85);
+  text-decoration:none;
+  border-radius:10px;
+  margin:6px 10px;
+  transition:.15s;
+}
+
+.sidebar a:hover{
+  background:rgba(255,255,255,.08);
+  color:#fff;
+}
+
+.sidebar a.active{
+  background:rgba(13,110,253,.25);
+  color:#fff;
+  border:1px solid rgba(13,110,253,.35);
+}
+
+.content{
+  flex:1;
+  padding:18px;
+}
+
+/* Cards & tables */
+.card{
+  border:1px solid var(--border);
+  border-radius:16px;
+}
+
+.card-header{
+  background:#fff;
+  border-bottom:1px solid var(--border);
+  border-top-left-radius:16px;
+  border-top-right-radius:16px;
+}
+
+.table thead th{
+  font-size:.85rem;
+  color:#6c757d;
+  text-transform:uppercase;
+  letter-spacing:.02em;
+}
+
+.badge{
+  border-radius:999px;
+}
+
+/* Print helpers (dashboard doesn’t print) */
+@media (max-width: 992px){
+  .sidebar{display:none;}
+  .content{padding:12px;}
+}
+
+.badge-status { padding: .35rem .55rem; border-radius: .5rem; color:#fff; font-weight:600; font-size:.75rem; }
+.badge-approved { background:#198754; }
+.badge-pending  { background:#ffc107; color:#111; }
+.badge-rejected { background:#dc3545; }
+.badge-locked   { background:#212529; }
