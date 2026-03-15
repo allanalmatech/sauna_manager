@@ -120,11 +120,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $created_by = (int)($_SESSION['user_id'] ?? 0);
 
     // Insert receipt
-    $st2 = $mysqli->prepare("
+$st2 = $mysqli->prepare(" 
 INSERT INTO receipts
 (receipt_no, service_id, service_price, amount_paid, payment_method,
- customer_name, customer_phone, valuables_note, barcode_value, created_by, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
+ customer_name, customer_phone, valuables_note, barcode_value, created_by,
+ approval_status, approved_by, approved_at, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', NULL, NULL, NOW())
 ");
 
 $st2->bind_param(
@@ -145,7 +146,7 @@ $st2->bind_param(
     $new_id = $st2->insert_id;
     $st2->close();
 
-    flash_set('success', 'Receipt created successfully.');
+    flash_set('success', 'Receipt captured and sent for admin approval.');
     header("Location: {$base}/reception/receipt_view.php?id=" . (int)$new_id);
     exit;
 }

@@ -160,6 +160,103 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'edit'
     exit;
 }
 
+// -------------------- Handle Expense Edit Requests --------------------
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'approve_edit_request') {
+    if (!hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'] ?? '')) {
+        flash_set('danger', 'Invalid session. Refresh and try again.');
+        header("Location: {$base}/admin/expenses.php");
+        exit;
+    }
+
+    $req_id = (int)($_POST['request_id'] ?? 0);
+    if ($req_id <= 0) {
+        flash_set('warning', 'Invalid request.');
+        header("Location: {$base}/admin/expenses.php");
+        exit;
+    }
+
+    $st = $mysqli->prepare("SELECT id, expense_id, requested_data, status FROM expense_edit_requests WHERE id=? LIMIT 1");
+    $st->bind_param('i', $req_id);
+    $st->execute();
+    $rs = $st->get_result();
+    $req = $rs ? $rs->fetch_assoc() : null;
+    $st->close();
+
+    if (!$req || strtolower((string)$req['status']) !== 'pending') {
+        flash_set('warning', 'Request is no longer pending.');
+        header("Location: {$base}/admin/expenses.php");
+        exit;
+    }
+
+    $data = json_decode((string)$req['requested_data'], true);
+    if (!is_array($data)) {
+        flash_set('danger', 'Request payload is invalid.');
+        header("Location: {$base}/admin/expenses.php");
+        exit;
+    }
+
+    $category_id = (int)($data['category_id'] ?? 0);
+    $amount = (float)($data['amount'] ?? 0);
+    $method = trim((string)($data['payment_method'] ?? 'Cash'));
+    $desc = trim((string)($data['description'] ?? ''));
+    $expense_date = trim((string)($data['expense_date'] ?? ''));
+
+    if ($category_id <= 0 || $amount <= 0 || $expense_date === '') {
+        flash_set('danger', 'Request data incomplete.');
+        header("Location: {$base}/admin/expenses.php");
+        exit;
+    }
+
+    $admin_id = (int)($_SESSION['user_id'] ?? 0);
+    $mysqli->begin_transaction();
+    try {
+        $up = $mysqli->prepare("UPDATE expenses
+            SET category_id=?, amount=?, payment_method=?, description=?, expense_date=?
+            WHERE id=? LIMIT 1");
+        $expense_id = (int)$req['expense_id'];
+        $up->bind_param('idsssi', $category_id, $amount, $method, $desc, $expense_date, $expense_id);
+        $up->execute();
+        $up->close();
+
+        $ur = $mysqli->prepare("UPDATE expense_edit_requests
+            SET status='Approved', reviewed_by=?, reviewed_at=NOW()
+            WHERE id=? LIMIT 1");
+        $ur->bind_param('ii', $admin_id, $req_id);
+        $ur->execute();
+        $ur->close();
+
+        $mysqli->commit();
+        flash_set('success', 'Expense edit request approved and applied.');
+    } catch (Throwable $e) {
+        $mysqli->rollback();
+        flash_set('danger', 'Failed to approve expense request.');
+    }
+
+    header("Location: {$base}/admin/expenses.php");
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'reject_edit_request') {
+    if (!hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'] ?? '')) {
+        flash_set('danger', 'Invalid session. Refresh and try again.');
+        header("Location: {$base}/admin/expenses.php");
+        exit;
+    }
+    $req_id = (int)($_POST['request_id'] ?? 0);
+    $admin_id = (int)($_SESSION['user_id'] ?? 0);
+    if ($req_id > 0) {
+        $st = $mysqli->prepare("UPDATE expense_edit_requests
+            SET status='Rejected', reviewed_by=?, reviewed_at=NOW()
+            WHERE id=? AND status='Pending' LIMIT 1");
+        $st->bind_param('ii', $admin_id, $req_id);
+        $st->execute();
+        $st->close();
+        flash_set('success', 'Expense edit request rejected.');
+    }
+    header("Location: {$base}/admin/expenses.php");
+    exit;
+}
+
 
 // -------------------- Filters --------------------
 $from = $_GET['from'] ?? date('Y-m-01');
@@ -221,6 +318,19 @@ $tot_stmt->execute();
 $tot_res = $tot_stmt->get_result();
 $tot = $tot_res ? $tot_res->fetch_assoc() : ['total'=>0,'cash_total'=>0];
 $tot_stmt->close();
+
+$pending_edit_reqs = [];
+$rsReq = $mysqli->query("SELECT r.id, r.expense_id, r.reason, r.created_at,
+        u.full_name AS requester_name, e.amount AS current_amount, e.expense_date,
+        c.name AS category_name, r.requested_data
+    FROM expense_edit_requests r
+    INNER JOIN expenses e ON e.id = r.expense_id
+    LEFT JOIN users u ON u.id = r.requested_by
+    LEFT JOIN expense_categories c ON c.id = e.category_id
+    WHERE r.status='Pending'
+    ORDER BY r.id DESC
+    LIMIT 200");
+if ($rsReq) while ($x = $rsReq->fetch_assoc()) $pending_edit_reqs[] = $x;
 
 // -------------------- Page --------------------
 $page_title = "Expenses";
@@ -300,6 +410,55 @@ $flash = flash_get();
 
   <!-- Filters + list -->
   <div class="col-12 col-lg-8">
+    <?php if ($pending_edit_reqs): ?>
+    <div class="card shadow-sm mb-3">
+      <div class="card-header fw-semibold">Pending Previous-Day Expense Edit Requests</div>
+      <div class="table-responsive">
+        <table class="table table-sm mb-0 align-middle">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Requester</th>
+              <th>Expense</th>
+              <th>Reason</th>
+              <th>Requested Change</th>
+              <th class="text-end">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            <?php foreach ($pending_edit_reqs as $r): ?>
+              <?php $reqData = json_decode((string)$r['requested_data'], true) ?: []; ?>
+              <tr>
+                <td class="text-muted small"><?php echo htmlspecialchars($r['created_at']); ?></td>
+                <td><?php echo htmlspecialchars($r['requester_name'] ?: '-'); ?></td>
+                <td class="small">#<?php echo (int)$r['expense_id']; ?> • <?php echo htmlspecialchars($r['category_name'] ?? '-'); ?><br><span class="text-muted">Current: <?php echo number_format((float)$r['current_amount'],0); ?> @ <?php echo htmlspecialchars((string)$r['expense_date']); ?></span></td>
+                <td class="small"><?php echo htmlspecialchars($r['reason']); ?></td>
+                <td class="small text-muted">
+                  Amount: <?php echo number_format((float)($reqData['amount'] ?? 0),0); ?>,
+                  Method: <?php echo htmlspecialchars((string)($reqData['payment_method'] ?? '-')); ?>
+                </td>
+                <td class="text-end">
+                  <form method="post" class="d-inline">
+                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token']); ?>">
+                    <input type="hidden" name="action" value="approve_edit_request">
+                    <input type="hidden" name="request_id" value="<?php echo (int)$r['id']; ?>">
+                    <button class="btn btn-sm btn-success" onclick="return confirm('Approve and apply this expense edit request?');">Approve</button>
+                  </form>
+                  <form method="post" class="d-inline">
+                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token']); ?>">
+                    <input type="hidden" name="action" value="reject_edit_request">
+                    <input type="hidden" name="request_id" value="<?php echo (int)$r['id']; ?>">
+                    <button class="btn btn-sm btn-outline-danger" onclick="return confirm('Reject this expense edit request?');">Reject</button>
+                  </form>
+                </td>
+              </tr>
+            <?php endforeach; ?>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <?php endif; ?>
+
     <div class="card shadow-sm mb-3">
       <div class="card-body">
         <form class="row g-2 align-items-end" method="get">
@@ -369,11 +528,12 @@ $flash = flash_get();
               <th>Method</th>
               <th class="text-end">Amount</th>
               <th>Recorded By</th>
+              <th class="text-end">Action</th>
             </tr>
           </thead>
           <tbody>
             <?php if (!$expenses): ?>
-              <tr><td colspan="6" class="text-muted p-3">No expenses found.</td></tr>
+              <tr><td colspan="7" class="text-muted p-3">No expenses found.</td></tr>
             <?php else: foreach ($expenses as $e): ?>
              <tr>
   <td class="text-muted small"><?php echo htmlspecialchars($e['expense_date']); ?></td>

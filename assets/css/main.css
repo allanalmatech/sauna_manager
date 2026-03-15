@@ -9,6 +9,17 @@
 
 html,body{height:100%;}
 body{background:var(--soft);}
+body{padding-bottom:36px;}
+
+.dev-footnote{
+  position:fixed;
+  left:0;
+  right:0;
+  bottom:0;
+  z-index:1100;
+  background:#f8fafc;
+  border-top:1px solid rgba(0,0,0,.06);
+}
 
 /* Layout */
 .app-shell{
@@ -20,16 +31,61 @@ body{background:var(--soft);}
   width:260px;
   background:#111827;
   color:#fff;
-  position:sticky;
+  position:fixed;
   top:0;
+  left:0;
   height:100vh;
-  overflow:auto;
+  overflow-y:auto;
+  overflow-x:hidden;
+  overscroll-behavior:contain;
+  z-index:1020;
+}
+
+.reception-sidebar{
+  position:fixed;
+  top:0;
+  left:0;
+  height:100vh;
+  overflow-y:auto;
+  overflow-x:hidden;
+  overscroll-behavior:contain;
+  z-index:1020;
+}
+
+.sidebar,
+.reception-sidebar{
+  scrollbar-width:thin;
 }
 
 .sidebar .brand{
   padding:16px 18px;
   font-weight:700;
   border-bottom:1px solid rgba(255,255,255,.08);
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+}
+
+.sidebar-toggle-btn{
+  border:1px solid rgba(255,255,255,.18);
+  background:rgba(255,255,255,.08);
+  color:#fff;
+  border-radius:8px;
+  width:32px;
+  height:32px;
+  line-height:1;
+  font-size:15px;
+  flex:0 0 auto;
+}
+
+.nav-icon{
+  width:24px;
+  min-width:24px;
+  text-align:center;
+  font-size:.82rem;
+  letter-spacing:.01em;
+  opacity:.92;
 }
 
 .sidebar a{
@@ -58,6 +114,11 @@ body{background:var(--soft);}
 .content{
   flex:1;
   padding:18px;
+  margin-left:260px;
+}
+
+.app-content{
+  margin-left:240px;
 }
 
 /* Cards & tables */
@@ -95,3 +156,52 @@ body{background:var(--soft);}
 .badge-pending  { background:#ffc107; color:#111; }
 .badge-rejected { background:#dc3545; }
 .badge-locked   { background:#212529; }
+
+/* Collapsible desktop sidebar */
+body.sidebar-collapsed .sidebar,
+body.sidebar-collapsed .reception-sidebar{
+  width:74px;
+}
+
+body.sidebar-collapsed .content{
+  margin-left:74px;
+}
+
+body.sidebar-collapsed .app-content{
+  margin-left:74px;
+}
+
+body.sidebar-collapsed .sidebar .nav-label,
+body.sidebar-collapsed .reception-sidebar .nav-label,
+body.sidebar-collapsed .sidebar .sidebar-sub,
+body.sidebar-collapsed .reception-sidebar .sidebar-sub,
+body.sidebar-collapsed .reception-sidebar .nav-section{
+  display:none !important;
+}
+
+body.sidebar-collapsed .sidebar a,
+body.sidebar-collapsed .reception-sidebar .nav-link{
+  justify-content:center;
+}
+
+body.sidebar-collapsed .sidebar .brand,
+body.sidebar-collapsed .reception-sidebar .brand{
+  justify-content:center;
+}
+
+body.sidebar-collapsed .sidebar .brand > div,
+body.sidebar-collapsed .reception-sidebar .brand > div{
+  display:none;
+}
+
+@media (max-width: 992px){
+  body.sidebar-collapsed .sidebar,
+  body.sidebar-collapsed .reception-sidebar{
+    width:auto;
+  }
+
+  .content,
+  .app-content{
+    margin-left:0;
+  }
+}

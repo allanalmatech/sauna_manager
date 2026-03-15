@@ -64,9 +64,23 @@ function safe_sum(mysqli $db, string $sql, string $types, array $params): float 
     }
 }
 
+function has_col_bn(mysqli $db, string $table, string $column): bool {
+    try {
+        $tbl = $db->real_escape_string($table);
+        $col = $db->real_escape_string($column);
+        $rs = $db->query("SHOW COLUMNS FROM `{$tbl}` LIKE '{$col}'");
+        return $rs ? ($rs->num_rows > 0) : false;
+    } catch (Throwable $e) {
+        return false;
+    }
+}
+
 $sauna_total_today = safe_sum(
     $mysqli,
-    "SELECT COALESCE(SUM(amount_paid),0) AS total FROM receipts WHERE created_at BETWEEN ? AND ?",
+    "SELECT COALESCE(SUM(amount_paid),0) AS total
+     FROM receipts
+     WHERE COALESCE(approval_status,'Approved') <> 'Rejected'
+       AND created_at BETWEEN ? AND ?",
     "ss",
     [$fromDT, $toDT]
 );
@@ -80,16 +94,54 @@ $sales_total_today = safe_sum(
 
 $gross_today = $sauna_total_today + $sales_total_today;
 
-// Total banked today so far
-$banked_so_far = safe_sum(
+$sauna_cash_today = safe_sum(
     $mysqli,
-    "SELECT COALESCE(SUM(banked_amount),0) AS total FROM banking_declarations WHERE declared_at BETWEEN ? AND ?",
+    "SELECT COALESCE(SUM(amount_paid),0) AS total
+     FROM receipts
+     WHERE COALESCE(approval_status,'Approved') <> 'Rejected'
+       AND LOWER(TRIM(payment_method))='cash'
+       AND created_at BETWEEN ? AND ?",
     "ss",
     [$fromDT, $toDT]
 );
 
-// Suggested remaining cash in system BEFORE the new banking entry
-$suggested_cash_before_new = max(0, $gross_today - $banked_so_far);
+$sales_cash_today = safe_sum(
+    $mysqli,
+    "SELECT COALESCE(SUM(total_amount),0) AS total
+     FROM sales
+     WHERE LOWER(TRIM(payment_method))='cash'
+       AND created_at BETWEEN ? AND ?",
+    "ss",
+    [$fromDT, $toDT]
+);
+
+$expenses_cash_today = safe_sum(
+    $mysqli,
+    "SELECT COALESCE(SUM(amount),0) AS total
+     FROM expenses
+     WHERE LOWER(TRIM(payment_method))='cash'
+       AND expense_date BETWEEN ? AND ?",
+    "ss",
+    [$fromDT, $toDT]
+);
+
+// Total banked today so far
+$bankedField = has_col_bn($mysqli, 'banking_declarations', 'amount_banked')
+    ? 'amount_banked'
+    : (has_col_bn($mysqli, 'banking_declarations', 'banked_amount') ? 'banked_amount' : '0');
+
+$banked_so_far = safe_sum(
+    $mysqli,
+    "SELECT COALESCE(SUM(COALESCE({$bankedField},0)),0) AS total
+     FROM banking_declarations
+     WHERE (declaration_date = ? OR DATE(created_at) = ?)
+       AND LOWER(TRIM(COALESCE(status,''))) IN ('approved','locked')",
+    "ss",
+    [$today, $today]
+);
+
+// Suggested remaining cash in system BEFORE the new banking entry (cash-only, net of cash expenses)
+$suggested_cash_before_new = max(0, ($sauna_cash_today + $sales_cash_today) - $expenses_cash_today - $banked_so_far);
 
 // ---------------- Handle POST ----------------
 // ---- SAVE ----
@@ -256,7 +308,7 @@ if (($_SESSION['role'] ?? '') === 'admin') {
       <label class="form-label">Expected Cash (Auto Suggest) (<?php echo h($currency); ?>)</label>
       <input type="number" step="0.01" min="0" name="expected_cash"
              class="form-control" value="<?php echo h((string)$suggested_cash_before_new); ?>" readonly>
-      <div class="form-text">Auto suggested based on receipts + sales - banked so far.</div>
+      <div class="form-text">Auto suggested based on cash receipts + cash sales - cash expenses - banked so far.</div>
     </div>
 
     <div class="col-12 col-md-6 mt-2">

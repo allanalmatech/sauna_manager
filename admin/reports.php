@@ -48,7 +48,8 @@ $receipts = row($mysqli, "
       COUNT(*) AS cnt,
       COALESCE(SUM(amount_paid),0) AS total
     FROM receipts
-    WHERE created_at BETWEEN ? AND ?
+    WHERE COALESCE(approval_status,'Approved')='Approved'
+      AND created_at BETWEEN ? AND ?
 ", "ss", [$fromDT, $toDT]);
 
 // POS sales

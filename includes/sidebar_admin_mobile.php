@@ -8,6 +8,15 @@ $currentPath = $_SERVER['REQUEST_URI'] ?? '';
 function active_link_m(string $needle, string $currentPath): string {
   return (strpos($currentPath, $needle) !== false) ? 'active' : '';
 }
+
+$pending_products_count = 0;
+if (isset($mysqli) && $mysqli instanceof mysqli) {
+  $rsPending = $mysqli->query("SELECT COUNT(*) AS cnt FROM products WHERE COALESCE(approval_status,'Approved')='Pending'");
+  if ($rsPending) {
+    $rowPending = $rsPending->fetch_assoc();
+    $pending_products_count = (int)($rowPending['cnt'] ?? 0);
+  }
+}
 ?>
 <div class="list-group list-group-flush">
   <div class="px-3 py-3 border-bottom">
@@ -24,8 +33,11 @@ function active_link_m(string $needle, string $currentPath): string {
   <a class="list-group-item list-group-item-action <?php echo active_link_m('/admin/services.php', $currentPath); ?>"
      href="<?php echo $base; ?>/admin/services.php">Services</a>
 
-  <a class="list-group-item list-group-item-action <?php echo active_link_m('/admin/products.php', $currentPath); ?>"
-     href="<?php echo $base; ?>/admin/products.php">Products</a>
+  <a class="list-group-item list-group-item-action d-flex align-items-center justify-content-between <?php echo active_link_m('/admin/products.php', $currentPath); ?>"
+     href="<?php echo $base; ?>/admin/products.php">
+     <span>Products</span>
+     <?php if ($pending_products_count > 0): ?><span class="badge text-bg-warning text-dark"><?php echo (int)$pending_products_count; ?></span><?php endif; ?>
+  </a>
 
   <a class="list-group-item list-group-item-action <?php echo active_link_m('/admin/receipts.php', $currentPath); ?>"
      href="<?php echo $base; ?>/admin/receipts.php">Receipts</a>
@@ -38,6 +50,9 @@ function active_link_m(string $needle, string $currentPath): string {
 
   <a class="list-group-item list-group-item-action <?php echo active_link_m('/admin/reports.php', $currentPath); ?>"
      href="<?php echo $base; ?>/admin/reports.php">Reports</a>
+
+  <a class="list-group-item list-group-item-action <?php echo active_link_m('/admin/audit_trails.php', $currentPath); ?>"
+     href="<?php echo $base; ?>/admin/audit_trails.php">Audit Trails</a>
 
   <a class="list-group-item list-group-item-action <?php echo active_link_m('/admin/finance_report.php', $currentPath); ?>"
      href="<?php echo $base; ?>/admin/finance_report.php">Finance</a>

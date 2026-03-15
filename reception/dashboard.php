@@ -68,7 +68,8 @@ $sauna_today = safe_row(
     $mysqli,
     "SELECT COUNT(*) AS cnt, COALESCE(SUM(amount_paid),0) AS total
      FROM receipts
-     WHERE created_at BETWEEN ? AND ?",
+     WHERE COALESCE(approval_status,'Approved') <> 'Rejected'
+       AND created_at BETWEEN ? AND ?",
     "ss",
     [$fromDT, $toDT],
     ['cnt' => 0, 'total' => 0]
@@ -86,35 +87,118 @@ $pos_today = safe_row(
 
 $gross_today = (float)$sauna_today['total'] + (float)$pos_today['total'];
 
-// Banking totals (today) - table name used in our banking flow: banking_declarations
-$banked_today = safe_row(
+$sauna_cash_today = safe_row(
     $mysqli,
-    "SELECT COUNT(*) AS cnt, COALESCE(SUM(banked_amount),0) AS total
-     FROM banking_declarations
-     WHERE declared_at BETWEEN ? AND ?",
+    "SELECT COALESCE(SUM(amount_paid),0) AS total
+     FROM receipts
+     WHERE COALESCE(approval_status,'Approved') <> 'Rejected'
+       AND LOWER(TRIM(payment_method))='cash'
+       AND created_at BETWEEN ? AND ?",
     "ss",
     [$fromDT, $toDT],
+    ['total' => 0]
+);
+
+$sales_cash_today = safe_row(
+    $mysqli,
+    "SELECT COALESCE(SUM(total_amount),0) AS total
+     FROM sales
+     WHERE LOWER(TRIM(payment_method))='cash'
+       AND created_at BETWEEN ? AND ?",
+    "ss",
+    [$fromDT, $toDT],
+    ['total' => 0]
+);
+
+$expenses_total_today = safe_row(
+    $mysqli,
+    "SELECT COALESCE(SUM(amount),0) AS total
+     FROM expenses
+     WHERE expense_date BETWEEN ? AND ?",
+    "ss",
+    [$fromDT, $toDT],
+    ['total' => 0]
+);
+
+$expenses_cash_today = safe_row(
+    $mysqli,
+    "SELECT COALESCE(SUM(amount),0) AS total
+     FROM expenses
+     WHERE LOWER(TRIM(payment_method))='cash'
+       AND expense_date BETWEEN ? AND ?",
+    "ss",
+    [$fromDT, $toDT],
+    ['total' => 0]
+);
+
+// Banking totals (today) - table name used in our banking flow: banking_declarations
+$bankedField = has_col($mysqli, 'banking_declarations', 'amount_banked')
+    ? 'amount_banked'
+    : (has_col($mysqli, 'banking_declarations', 'banked_amount') ? 'banked_amount' : '0');
+
+$banked_today = safe_row(
+    $mysqli,
+    "SELECT COUNT(*) AS cnt,
+            COALESCE(SUM(COALESCE({$bankedField},0)),0) AS total
+     FROM banking_declarations
+     WHERE (declaration_date = ? OR DATE(created_at) = ?)
+       AND LOWER(TRIM(COALESCE(status,''))) IN ('approved','locked')",
+    "ss",
+    [$today, $today],
     ['cnt' => 0, 'total' => 0]
 );
 
-// Cash at hand (latest declaration today)
+// Cash at hand (latest declaration today) across schema variants
+$cashCol = has_col($mysqli, 'banking_declarations', 'cash_at_hand') ? 'cash_at_hand' : 'cash_at_hand_after';
+$timeCol = has_col($mysqli, 'banking_declarations', 'declared_at') ? 'declared_at' : 'created_at';
+
 $cash_latest = safe_row(
     $mysqli,
-    "SELECT cash_at_hand, declared_at
+    "SELECT {$cashCol} AS cash_at_hand, {$timeCol} AS declared_at
      FROM banking_declarations
-     WHERE DATE(declared_at)=?
-     ORDER BY declared_at DESC
+     WHERE declaration_date=?
+       AND LOWER(TRIM(COALESCE(status,''))) IN ('approved','locked')
+     ORDER BY {$timeCol} DESC, id DESC
      LIMIT 1",
     "s",
     [$today],
     ['cash_at_hand' => 0, 'declared_at' => null]
 );
 
+$provisional_cash_at_hand =
+    (float)$gross_today -
+    (float)($expenses_total_today['total'] ?? 0) -
+    (float)($banked_today['total'] ?? 0);
+
+$cash_latest['cash_at_hand'] = $provisional_cash_at_hand;
+$cash_latest['declared_at'] = date('Y-m-d H:i:s');
+
+function has_col(mysqli $db, string $table, string $column): bool {
+    try {
+        $tbl = $db->real_escape_string($table);
+        $col = $db->real_escape_string($column);
+        $rs = $db->query("SHOW COLUMNS FROM `{$tbl}` LIKE '{$col}'");
+        return $rs ? ($rs->num_rows > 0) : false;
+    } catch (Throwable $e) {
+        return false;
+    }
+}
+
 // My receipts today (optional)
 $my_receipts_today = safe_row(
     $mysqli,
     "SELECT COUNT(*) AS cnt, COALESCE(SUM(amount_paid),0) AS total
      FROM receipts
+     WHERE created_by=? AND created_at BETWEEN ? AND ?",
+    "iss",
+    [$my_id, $fromDT, $toDT],
+    ['cnt' => 0, 'total' => 0]
+);
+
+$my_sales_today = safe_row(
+    $mysqli,
+    "SELECT COUNT(*) AS cnt, COALESCE(SUM(total_amount),0) AS total
+     FROM sales
      WHERE created_by=? AND created_at BETWEEN ? AND ?",
     "iss",
     [$my_id, $fromDT, $toDT],
@@ -135,13 +219,48 @@ $recent_sales = safe_rows(
     "SELECT id, sale_no, total_amount, created_at
      FROM sales
      ORDER BY created_at DESC, id DESC
-     LIMIT 10"
+    LIMIT 10"
+);
+
+$barcode_recent = safe_rows(
+    $mysqli,
+    "SELECT DISTINCT barcode_value
+     FROM receipts
+     WHERE barcode_value IS NOT NULL
+       AND barcode_value <> ''
+     ORDER BY id DESC
+     LIMIT 300"
 );
 
 $page_title = "Reception Dashboard";
 require_once __DIR__ . '/../includes/header.php';
 require_once __DIR__ . '/../includes/sidebar_reception.php';
 ?>
+
+<style>
+  .rx-shell {
+    background:
+      radial-gradient(900px 380px at 8% -8%, rgba(21, 101, 192, .12), transparent 55%),
+      radial-gradient(900px 360px at 102% 110%, rgba(46, 125, 50, .11), transparent 55%);
+    padding: 8px;
+    border-radius: 16px;
+  }
+  .rx-shell .card {
+    border: 1px solid rgba(16, 42, 67, .08);
+    border-radius: 14px;
+    overflow: hidden;
+  }
+  .rx-shell .card-header {
+    background: linear-gradient(180deg, #f9fcff 0%, #f2f8ff 100%);
+    border-bottom: 1px solid rgba(16, 42, 67, .08);
+  }
+  .rx-shell h4 {
+    font-family: "Palatino Linotype", "Book Antiqua", serif;
+    letter-spacing: .01em;
+  }
+</style>
+
+<div class="rx-shell">
 
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
   <div>
@@ -213,12 +332,17 @@ require_once __DIR__ . '/../includes/sidebar_reception.php';
             <div class="fs-5 fw-bold"><?php echo nf($cash_latest['cash_at_hand']); ?> <?php echo h($currency); ?></div>
           </div>
           <div class="text-end">
-            <div class="text-muted small">Declared At</div>
+            <div class="text-muted small">As at</div>
             <div><?php echo h($cash_latest['declared_at'] ?? '-'); ?></div>
           </div>
         </div>
         <div class="mt-2 text-muted small">
-          If cash was banked, declare banking so admin sees transparent finance.
+          Formula: Gross collected − Expenses − Banked.
+        </div>
+        <div class="small mt-1">
+          Gross: <b><?php echo nf($gross_today); ?></b>
+          • Expenses: <b><?php echo nf($expenses_total_today['total']); ?></b>
+          • Banked: <b><?php echo nf($banked_today['total']); ?></b>
         </div>
       </div>
     </div>
@@ -227,9 +351,12 @@ require_once __DIR__ . '/../includes/sidebar_reception.php';
   <div class="col-12 col-md-6">
     <div class="card shadow-sm">
       <div class="card-body">
-        <div class="text-muted small">My Receipts (Today)</div>
-        <div class="fs-5 fw-bold"><?php echo nf($my_receipts_today['total']); ?> <?php echo h($currency); ?></div>
-        <div class="text-muted small"><?php echo (int)$my_receipts_today['cnt']; ?> receipt(s) created by you</div>
+        <div class="text-muted small">My Receipts + Sales (Today)</div>
+        <div class="fs-5 fw-bold"><?php echo nf((float)$my_receipts_today['total'] + (float)$my_sales_today['total']); ?> <?php echo h($currency); ?></div>
+        <div class="text-muted small">
+          <?php echo (int)$my_receipts_today['cnt']; ?> sauna receipt(s) +
+          <?php echo (int)$my_sales_today['cnt']; ?> drink/item sale receipt(s)
+        </div>
       </div>
     </div>
   </div>
@@ -247,7 +374,7 @@ require_once __DIR__ . '/../includes/sidebar_reception.php';
         <table class="table table-sm mb-0">
           <thead>
             <tr>
-              <th>Date/Time</th>
+              <th>#</th>
               <th>Receipt #</th>
               <th>Customer</th>
               <th class="text-end">Amount</th>
@@ -257,9 +384,9 @@ require_once __DIR__ . '/../includes/sidebar_reception.php';
           <tbody>
             <?php if (!$recent_receipts): ?>
               <tr><td colspan="5" class="text-muted p-3">No receipts yet.</td></tr>
-            <?php else: foreach ($recent_receipts as $r): ?>
+            <?php else: $i=1; foreach ($recent_receipts as $r): ?>
               <tr>
-                <td class="text-muted small"><?php echo h($r['created_at'] ?? ''); ?></td>
+                <td class="text-muted small"><?php echo $i++; ?></td>
                 <td><?php echo h($r['receipt_no'] ?? '-'); ?></td>
                 <td><?php echo h($r['customer_name'] ?: 'Walk-in'); ?></td>
                 <td class="text-end"><?php echo nf($r['amount_paid'] ?? 0); ?></td>
@@ -277,13 +404,16 @@ require_once __DIR__ . '/../includes/sidebar_reception.php';
       <div class="card-body border-top">
         <form class="row g-2" method="get" action="<?php echo $base; ?>/reception/receipt_view.php">
           <div class="col-12 col-md-8">
-            <input name="barcode" class="form-control" placeholder="Scan / type barcode value then Enter">
+            <div class="position-relative">
+              <input id="barcodeSearchInput" name="barcode" class="form-control" autocomplete="off" placeholder="Scan / type barcode value then Enter">
+              <div id="barcodeHints" class="list-group position-absolute w-100 shadow-sm" style="z-index:1050; display:none; max-height:200px; overflow:auto;"></div>
+            </div>
           </div>
           <div class="col-12 col-md-4 d-grid">
             <button class="btn btn-outline-primary">Find by Barcode</button>
           </div>
           <div class="col-12">
-            <div class="text-muted small">Tip: click inside the field, scan barcode, press Enter.</div>
+            <div class="text-muted small">Tip: type the last 4 barcode characters to see suggestions.</div>
           </div>
         </form>
       </div>
@@ -300,9 +430,9 @@ require_once __DIR__ . '/../includes/sidebar_reception.php';
         <table class="table table-sm mb-0">
           <thead>
             <tr>
-              <th>Date/Time</th>
               <th>Sale #</th>
               <th class="text-end">Total</th>
+              <th class="text-end">View</th>
             </tr>
           </thead>
           <tbody>
@@ -310,9 +440,11 @@ require_once __DIR__ . '/../includes/sidebar_reception.php';
               <tr><td colspan="3" class="text-muted p-3">No sales yet.</td></tr>
             <?php else: foreach ($recent_sales as $s): ?>
               <tr>
-                <td class="text-muted small"><?php echo h($s['created_at'] ?? ''); ?></td>
                 <td><?php echo h($s['sale_no'] ?? ('SALE-' . (int)$s['id'])); ?></td>
                 <td class="text-end"><?php echo nf($s['total_amount'] ?? 0); ?></td>
+                <td class="text-end">
+                  <a class="btn btn-sm btn-outline-primary" href="<?php echo $base; ?>/reception/sale_view.php?id=<?php echo (int)$s['id']; ?>" title="View sale receipt" aria-label="View sale receipt">👁</a>
+                </td>
               </tr>
             <?php endforeach; endif; ?>
           </tbody>
@@ -328,5 +460,76 @@ require_once __DIR__ . '/../includes/sidebar_reception.php';
   </div>
 
 </div>
+
+</div>
+
+<script>
+(function () {
+  var BARCODES = <?php
+    $b = [];
+    foreach ($barcode_recent as $x) {
+      $v = trim((string)($x['barcode_value'] ?? ''));
+      if ($v !== '') $b[] = $v;
+    }
+    echo json_encode(array_values(array_unique($b)), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+  ?>;
+
+  var input = document.getElementById('barcodeSearchInput');
+  var hints = document.getElementById('barcodeHints');
+  if (!input || !hints || !Array.isArray(BARCODES)) return;
+
+  function esc(s) {
+    return String(s)
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&#039;');
+  }
+
+  function renderHints(q) {
+    q = String(q || '').trim().toLowerCase();
+    if (!q) {
+      hints.style.display = 'none';
+      hints.innerHTML = '';
+      return;
+    }
+
+    var list = BARCODES
+      .filter(function (v) { return String(v).toLowerCase().endsWith(q); })
+      .slice(0, 8);
+
+    if (!list.length) {
+      hints.style.display = 'none';
+      hints.innerHTML = '';
+      return;
+    }
+
+    hints.innerHTML = list.map(function (v) {
+      var last4 = v.slice(-4);
+      return '<button type="button" class="list-group-item list-group-item-action" data-barcode="' + esc(v) + '">' +
+        esc(v) + ' <span class="text-muted small">(ends: ' + esc(last4) + ')</span></button>';
+    }).join('');
+    hints.style.display = 'block';
+  }
+
+  input.addEventListener('input', function () {
+    renderHints(input.value);
+  });
+
+  hints.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-barcode]');
+    if (!btn) return;
+    input.value = btn.getAttribute('data-barcode') || '';
+    hints.style.display = 'none';
+    input.focus();
+  });
+
+  document.addEventListener('click', function (e) {
+    if (e.target === input || hints.contains(e.target)) return;
+    hints.style.display = 'none';
+  });
+})();
+</script>
 
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>

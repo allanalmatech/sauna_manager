@@ -7,6 +7,8 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+require_once __DIR__ . '/audit.php';
+
 /**
  * Require user to be logged in
  */
@@ -15,6 +17,10 @@ function require_login(): void
     if (empty($_SESSION['user_id']) || empty($_SESSION['logged_in'])) {
         header('Location: /login.php');
         exit;
+    }
+
+    if (isset($GLOBALS['mysqli']) && $GLOBALS['mysqli'] instanceof mysqli) {
+        audit_capture_request($GLOBALS['mysqli']);
     }
 }
 

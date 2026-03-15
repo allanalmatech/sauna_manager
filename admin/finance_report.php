@@ -62,7 +62,8 @@ $receiptsTotals = qrow($mysqli, "
       COALESCE(SUM(CASE WHEN payment_method='Card' THEN amount_paid ELSE 0 END),0) AS card,
       COALESCE(SUM(CASE WHEN payment_method='Bank' THEN amount_paid ELSE 0 END),0) AS bank
     FROM receipts
-    WHERE created_at BETWEEN ? AND ?
+    WHERE COALESCE(approval_status,'Approved')='Approved'
+      AND created_at BETWEEN ? AND ?
 ", "ss", [$fromDT, $toDT]);
 
 // POS sales income
@@ -128,7 +129,8 @@ $daily = qrows($mysqli, "
              COALESCE(SUM(CASE WHEN payment_method='Bank' THEN amount_paid ELSE 0 END),0) AS bank,
              COALESCE(SUM(amount_paid),0) AS total
       FROM receipts
-      WHERE created_at BETWEEN ? AND ?
+      WHERE COALESCE(approval_status,'Approved')='Approved'
+        AND created_at BETWEEN ? AND ?
       GROUP BY DATE(created_at)
 
       UNION ALL

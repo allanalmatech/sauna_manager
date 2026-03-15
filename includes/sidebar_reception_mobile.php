@@ -40,6 +40,22 @@ $base = rtrim($APP['base_url'] ?? '', '/');
      href="<?php echo $base; ?>/reception/sales_list.php">
     📦 Sales History
   </a>
+  <a class="list-group-item list-group-item-action py-2"
+     href="<?php echo $base; ?>/reception/products_entry.php">
+    📝 Product Entry
+  </a>
+  <a class="list-group-item list-group-item-action py-2"
+     href="<?php echo $base; ?>/reception/manage_stock.php">
+    📥 Manage Stock
+  </a>
+  <a class="list-group-item list-group-item-action py-2"
+     href="<?php echo $base; ?>/reception/expenses.php">
+    💸 Expenses
+  </a>
+  <a class="list-group-item list-group-item-action py-2"
+     href="<?php echo $base; ?>/reception/expenses_report.php">
+    📈 Expense Report
+  </a>
 
   <div class="px-3 pt-3 text-muted small">Finance</div>
   <a class="list-group-item list-group-item-action py-2"

@@ -2,12 +2,19 @@
 // logout.php
 declare(strict_types=1);
 
+require_once __DIR__ . '/config/db.php';
+require_once __DIR__ . '/includes/audit.php';
+
 // Start session safely
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
 // Unset all session variables
+if (isset($_SESSION['user_id']) && (int)$_SESSION['user_id'] > 0) {
+    audit_log($mysqli, (int)$_SESSION['user_id'], 'auth:logout', ['username' => (string)($_SESSION['username'] ?? '')]);
+}
+
 $_SESSION = [];
 
 // Destroy the session

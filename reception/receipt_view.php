@@ -20,6 +20,7 @@ date_default_timezone_set($APP['timezone'] ?? 'Africa/Kampala');
 
 $base     = rtrim($APP['base_url'] ?? '', '/');
 $currency = $APP['currency'] ?? 'UGX';
+$is_admin = (($_SESSION['role'] ?? '') === 'admin');
 
 function h($s): string { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
 function nf($n): string { return number_format((float)$n, 0); }
@@ -36,13 +37,14 @@ $sale      = null;
 $items     = [];
 
 // ---------- 1) Find SAUNA receipt ----------
-function find_sauna_by_barcode(mysqli $mysqli, string $barcode): ?array {
-    $st = $mysqli->prepare("
+function find_sauna_by_barcode(mysqli $mysqli, string $barcode, bool $isAdmin): ?array {
+    $sql = "
         SELECT
             r.id, r.receipt_no, r.barcode_value,
             r.customer_name, r.customer_phone,
             r.valuables_note,
             r.payment_method,
+            COALESCE(r.approval_status,'Approved') AS approval_status,
             r.service_id, r.service_price,
             r.amount_paid,
             r.created_at,
@@ -52,9 +54,15 @@ function find_sauna_by_barcode(mysqli $mysqli, string $barcode): ?array {
         LEFT JOIN services s ON s.id = r.service_id
         LEFT JOIN users u ON u.id = r.created_by
         WHERE r.barcode_value = ?
+    ";
+    if (!$isAdmin) {
+        $sql .= " AND COALESCE(r.approval_status,'Approved') = 'Approved' ";
+    }
+    $sql .= "
         ORDER BY r.id DESC
         LIMIT 1
-    ");
+    ";
+    $st = $mysqli->prepare($sql);
     $st->bind_param('s', $barcode);
     $st->execute();
     $rs = $st->get_result();
@@ -63,13 +71,14 @@ function find_sauna_by_barcode(mysqli $mysqli, string $barcode): ?array {
     return $row ?: null;
 }
 
-function find_sauna_by_id(mysqli $mysqli, int $id): ?array {
-    $st = $mysqli->prepare("
+function find_sauna_by_id(mysqli $mysqli, int $id, bool $isAdmin): ?array {
+    $sql = "
         SELECT
             r.id, r.receipt_no, r.barcode_value,
             r.customer_name, r.customer_phone,
             r.valuables_note,
             r.payment_method,
+            COALESCE(r.approval_status,'Approved') AS approval_status,
             r.service_id, r.service_price,
             r.amount_paid,
             r.created_at,
@@ -79,8 +88,14 @@ function find_sauna_by_id(mysqli $mysqli, int $id): ?array {
         LEFT JOIN services s ON s.id = r.service_id
         LEFT JOIN users u ON u.id = r.created_by
         WHERE r.id = ?
+    ";
+    if (!$isAdmin) {
+        $sql .= " AND COALESCE(r.approval_status,'Approved') = 'Approved' ";
+    }
+    $sql .= "
         LIMIT 1
-    ");
+    ";
+    $st = $mysqli->prepare($sql);
     $st->bind_param('i', $id);
     $st->execute();
     $rs = $st->get_result();
@@ -154,7 +169,7 @@ function load_sale_items(mysqli $mysqli, int $saleId): array {
 // ---------- Lookup logic ----------
 if ($barcode !== '') {
     if ($type === 'sauna') {
-        $receipt = find_sauna_by_barcode($mysqli, $barcode);
+        $receipt = find_sauna_by_barcode($mysqli, $barcode, $is_admin);
         if ($receipt) $foundType = 'sauna';
     } elseif ($type === 'sale') {
         $sale = find_sale_by_barcode_or_sale_no($mysqli, $barcode);
@@ -163,7 +178,7 @@ if ($barcode !== '') {
             $foundType = 'sale';
         }
     } else { // auto
-        $receipt = find_sauna_by_barcode($mysqli, $barcode);
+        $receipt = find_sauna_by_barcode($mysqli, $barcode, $is_admin);
         if ($receipt) {
             $foundType = 'sauna';
         } else {
@@ -183,10 +198,10 @@ if ($barcode !== '') {
             $foundType = 'sale';
         }
     } elseif ($type === 'sauna') {
-        $receipt = find_sauna_by_id($mysqli, $id);
+        $receipt = find_sauna_by_id($mysqli, $id, $is_admin);
         if ($receipt) $foundType = 'sauna';
     } else {
-        $receipt = find_sauna_by_id($mysqli, $id);
+        $receipt = find_sauna_by_id($mysqli, $id, $is_admin);
         if ($receipt) {
             $foundType = 'sauna';
         } else {
@@ -346,6 +361,11 @@ if (($_SESSION['role'] ?? '') === 'admin') {
       <div class="receipt-row">
         <div class="k">Captured By</div>
         <div><?php echo h($receipt['created_by_name'] ?? '—'); ?></div>
+      </div>
+
+      <div class="receipt-row">
+        <div class="k">Status</div>
+        <div><?php echo h($receipt['approval_status'] ?? 'Approved'); ?></div>
       </div>
 
       <div class="barcode-wrap">

@@ -70,7 +70,8 @@ $stR = $mysqli->prepare("
         amount_paid,
         barcode_value
     FROM receipts
-    WHERE created_at BETWEEN ? AND ?
+    WHERE COALESCE(approval_status,'Approved')='Approved'
+      AND created_at BETWEEN ? AND ?
     ORDER BY created_at DESC
 ");
 $stR->bind_param('ss', $fromDT, $toDT);
